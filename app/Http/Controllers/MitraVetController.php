@@ -899,15 +899,19 @@ class MitraVetController extends Controller
         }
 
         $grandTotal  = $totalHarga + $request->biaya_ongkir;
-        $nomorOrder  = 'MV-' . Carbon::now()->format('Ymd') . '-' . str_pad(
-            (MitraVetOrder::whereDate('created_at', Carbon::today())->count() + 1),
-            4,
-            '0',
-            STR_PAD_LEFT
-        );
 
         DB::beginTransaction();
         try {
+            // Nomor order = nomor terakhir hari ini + 1 (bukan count, karena order
+            // yang dihapus akan membuat count berkurang dan menghasilkan nomor duplikat)
+            $prefix    = 'MV-' . Carbon::now()->format('Ymd') . '-';
+            $lastNomor = MitraVetOrder::where('nomor_order', 'like', $prefix . '%')
+                ->lockForUpdate()
+                ->orderBy('nomor_order', 'desc')
+                ->value('nomor_order');
+            $nextUrut   = $lastNomor ? ((int) substr($lastNomor, strlen($prefix))) + 1 : 1;
+            $nomorOrder = $prefix . str_pad($nextUrut, 4, '0', STR_PAD_LEFT);
+
             $customerId = $request->customer_id;
             if (!$customerId) {
                 // Buat atau cari customer secara otomatis
