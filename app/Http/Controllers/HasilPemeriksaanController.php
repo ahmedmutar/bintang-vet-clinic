@@ -19,6 +19,8 @@ use File;
 use Illuminate\Http\Request;
 use Illuminate\Support\Str;
 use Validator;
+use Intervention\Image\ImageManager;
+use Intervention\Image\Drivers\Gd\Driver;
 
 class HasilPemeriksaanController extends Controller
 {
@@ -548,17 +550,39 @@ class HasilPemeriksaanController extends Controller
         $detail_item = DB::table('temp_count_items')
             ->where('user_id', $request->user()->id)->delete();
 
-        if ($request->hasfile('filenames')) {
+
+          if ($request->hasFile('filenames')) {
+
+            $manager = new ImageManager(new Driver());
+
             foreach ($request->file('filenames') as $file) {
 
                 foreach ($file as $fil) {
 
-                    $name = $fil->hashName();
+                    // Generate nama file unik dengan ekstensi JPG
+                    $name = pathinfo($fil->hashName(), PATHINFO_FILENAME) . '.jpg';
 
-                    $fil->move(public_path() . '/image_check_up_result/', $name);
+                    // Baca gambar
+                    $image = $manager->read($fil->getPathname());
 
+                    // Resize maksimal 1920 x 1920
+                    $image->scaleDown(
+                        width: 1920,
+                        height: 1920
+                    );
+
+                    // Kompres gambar dengan kualitas 85%
+                    $encoded = $image->toJpeg(quality: 85);
+
+                    // Simpan gambar hasil kompresi
+                    $path = public_path('image_check_up_result/' . $name);
+
+                    $encoded->save($path);
+
+                    // Lokasi gambar
                     $fileName = "/image_check_up_result/" . $name;
 
+                    // Simpan ke database
                     $imageFile = new ImagesCheckUpResults();
                     $imageFile->image = $fileName;
                     $imageFile->check_up_result_id = $item->id;
@@ -567,6 +591,7 @@ class HasilPemeriksaanController extends Controller
                 }
             }
         }
+
 
         return response()->json(
             [
@@ -1989,14 +2014,7 @@ class HasilPemeriksaanController extends Controller
 
     public function update_upload_images(Request $request)
     {
-        // if ($request->user()->role == 'resepsionis') {
-        //     return response()->json([
-        //         'message' => 'The user role was invalid.',
-        //         'errors' => ['Akses User tidak diizinkan!'],
-        //     ], 403);
-
-        // }
-
+        // Validasi check_up_result_id
         $validator = Validator::make($request->all(), [
             'check_up_result_id' => 'required',
         ]);
@@ -2010,8 +2028,9 @@ class HasilPemeriksaanController extends Controller
             ], 422);
         }
 
+        // Proses hapus gambar lama
         $image = $request->images;
-        $result_image = json_decode($image, true);
+        $result_image = json_decode($image, true) ?? [];
 
         foreach ($result_image as $img) {
 
@@ -2026,64 +2045,59 @@ class HasilPemeriksaanController extends Controller
                 if ($find_image) {
 
                     if (file_exists(public_path() . $find_image->image)) {
-
                         File::delete(public_path() . $find_image->image);
-
-                        $delete = DB::table('images_check_up_results')
-                            ->where('id', $img['image_id'])->delete();
                     }
+
+                    DB::table('images_check_up_results')
+                        ->where('id', $img['image_id'])
+                        ->where('check_up_result_id', $request->check_up_result_id)
+                        ->delete();
                 }
             }
         }
 
-        if ($request->hasfile('filenames')) {
+        // Proses upload dan kompresi gambar
+        if ($request->hasFile('filenames')) {
 
-            $data_item = [];
+            $files = $request->file('filenames');
 
-            $files[] = $request->file('filenames');
-
-            foreach ($files as $file) {
-
-                foreach ($file as $fil) {
-
-                    $file_size = $fil->getSize();
-
-                    $file_size = $file_size / 1024;
-
-                    $oldname = $fil->getClientOriginalName();
-
-                    if ($file_size >= 5000) {
-
-                        array_push($data_item, 'Foto ' . $oldname . ' lebih dari 5mb! Harap cek ulang!');
-                    }
-                }
+            // Pastikan files berbentuk array
+            if (!is_array($files)) {
+                $files = [$files];
             }
 
-            if ($data_item) {
+            // Inisialisasi Intervention Image
+            $manager = new ImageManager(new Driver());
 
-                return response()->json([
-                    'message' => 'Foto yang dimasukkan tidak valid!',
-                    'errors' => $data_item,
-                ], 422);
-            } else {
+            foreach ($files as $fil) {
 
-                foreach ($files as $file) {
+                // Generate nama file baru
+                $name = pathinfo($fil->hashName(), PATHINFO_FILENAME) . '.jpg';
 
-                    foreach ($file as $fil) {
+                // Baca gambar
+                $image = $manager->read($fil->getPathname());
 
-                        $name = $fil->hashName();
+                // Resize gambar maksimal 1920x1920
+                // Tidak akan memperbesar gambar yang ukurannya kecil
+                $image->scaleDown(
+                    width: 1920,
+                    height: 1920
+                );
 
-                        $fil->move(public_path() . '/image_check_up_result/', $name);
+                // Compress gambar dengan kualitas 80%
+                $encoded = $image->toJpeg(quality: 80);
 
-                        $fileName = "/image_check_up_result/" . $name;
+                // Simpan gambar hasil kompresi
+                $path = public_path('image_check_up_result/' . $name);
 
-                        $file = new ImagesCheckUpResults();
-                        $file->image = $fileName;
-                        $file->check_up_result_id = $request->check_up_result_id;
-                        $file->user_id = $request->user()->id;
-                        $file->save();
-                    }
-                }
+                $encoded->save($path);
+
+                // Simpan informasi gambar ke database
+                $file = new ImagesCheckUpResults();
+                $file->image = '/image_check_up_result/' . $name;
+                $file->check_up_result_id = $request->check_up_result_id;
+                $file->user_id = $request->user()->id;
+                $file->save();
             }
         }
 

@@ -89,7 +89,7 @@ class MitraVetController extends Controller
                 DB::raw('TRIM(profit)+0 as profit'),
                 DB::raw('TRIM(harga_satuan)+0 as harga_satuan'),
                 'stok',
-                DB::raw('TRIM(harga_modal)+0 * stok as nilai_aset'),
+                DB::raw('(TRIM(harga_modal)+0) * stok as nilai_aset'),
                 'created_by',
                 DB::raw("DATE_FORMAT(created_at, '%d %b %Y') as created_at")
             );
@@ -1480,6 +1480,8 @@ class MitraVetController extends Controller
                 DB::raw('SUM(h.quantity * i.harga_modal) as total_nilai')
             )
             ->where('h.type', 'masuk')
+            // Pengembalian stok karena pembatalan order bukan barang masuk baru
+            ->where('h.keterangan', 'not like', 'Pembatalan order %')
             ->whereMonth('h.created_at', $month)
             ->whereYear('h.created_at', $year)
             ->groupBy(DB::raw('DAY(h.created_at)'))
@@ -1495,6 +1497,15 @@ class MitraVetController extends Controller
                 DB::raw('SUM(h.quantity * i.harga_modal) as total_nilai')
             )
             ->where('h.type', 'keluar')
+            // Abaikan stok keluar dari order yang sudah dibatalkan (dihapus)
+            ->whereNotExists(function ($q) {
+                $q->select(DB::raw(1))
+                    ->from('mitra_vet_stock_histories as c')
+                    ->where('c.type', 'masuk')
+                    ->whereColumn('c.item_id', 'h.item_id')
+                    ->where('c.keterangan', 'like', 'Pembatalan order %')
+                    ->whereRaw("h.keterangan LIKE CONCAT('Order ', SUBSTRING(c.keterangan, 18), ' - %')");
+            })
             ->whereMonth('h.created_at', $month)
             ->whereYear('h.created_at', $year)
             ->groupBy(DB::raw('DAY(h.created_at)'))
